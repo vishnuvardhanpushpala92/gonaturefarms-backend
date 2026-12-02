@@ -198,12 +198,35 @@ public class AdminDataDeletionController {
                 return ResponseEntity.badRequest().body(ApiResponse.fail("Type DELETE PERMANENTLY to confirm"));
             }
 
+            // Delete in dependency-safe order regardless of selection order:
+            // leaf/dependent tables first, parents last. This prevents FK
+            // violations when multiple categories are selected together.
+            List<String> DELETE_ORDER = List.of(
+                    "whatsapp_reminders", "complaints", "reviews", "wishlists",
+                    "addresses", "order_items", "orders", "payments",
+                    "customers", "products", "testimonials", "videos", "faqs",
+                    "footer_links", "slides", "scroll_blocks", "coupons",
+                    "social_links", "dashboard_analytics");
+            List<String> ordered = new ArrayList<>(categories);
+            ordered.sort(java.util.Comparator.comparingInt(c -> {
+                int i = DELETE_ORDER.indexOf(c);
+                return i < 0 ? DELETE_ORDER.size() : i;
+            }));
+
             Map<String, Long> deleted = new LinkedHashMap<>();
             org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AdminDataDeletionController.class);
-            for (String cat : categories) {
+            for (String cat : ordered) {
                 long before = countFor(cat);
                 log.info("Data deletion: category={} records={}", cat, before);
-                deleteFor(cat);
+                try {
+                    deleteFor(cat);
+                } catch (Exception e) {
+                    // Surface the real DB/constraint error with category context.
+                    // Rethrow so the whole transaction rolls back atomically.
+                    log.error("Data deletion failed for category={}: {}", cat, e.toString());
+                    String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                    throw new ApiException("Failed to delete " + cat + ": " + msg);
+                }
                 deleted.put(cat, before);
                 log.info("Data deletion: category={} completed", cat);
             }
