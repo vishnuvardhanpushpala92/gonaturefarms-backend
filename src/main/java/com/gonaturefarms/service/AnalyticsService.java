@@ -33,13 +33,16 @@ public class AnalyticsService {
     private final OrderItemRepository orderItemRepository;
     private final UserRepository userRepository;
     private final ProductRepository productRepository;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     public AnalyticsService(OrderRepository orderRepository, OrderItemRepository orderItemRepository,
-                             UserRepository userRepository, ProductRepository productRepository) {
+                             UserRepository userRepository, ProductRepository productRepository,
+                             org.springframework.jdbc.core.JdbcTemplate jdbcTemplate) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.userRepository = userRepository;
         this.productRepository = productRepository;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
     @Transactional(readOnly = true)
@@ -111,18 +114,17 @@ public class AnalyticsService {
                 .with("recentOrders", recentOrders);
     }
 
+    /** Clears stored dashboard analytics/settings only — never touches orders,
+     *  customers, products, payments or other business data. Dashboard figures
+     *  are computed live, so this resets any cached dashboard_* settings. */
     @Transactional
     public ApiResponse clearDashboard() {
         try {
-            // Delete all orders
-            orderRepository.deleteAll();
-            // Delete all customers (not admins) - using query to avoid role method issue
-            userRepository.deleteAll();
-            // Delete all products
-            productRepository.deleteAll();
-            return ApiResponse.ok("All data cleared successfully: orders, customers, and products deleted");
+            int cleared = jdbcTemplate.update(
+                    "DELETE FROM site_settings WHERE key LIKE 'dashboard%'");
+            return ApiResponse.ok("Dashboard data cleared (" + cleared + " cached entries removed). Orders, customers and products were not affected.");
         } catch (Exception e) {
-            return ApiResponse.fail("Failed to clear data: " + e.getMessage());
+            return ApiResponse.fail("Failed to clear dashboard data: " + e.getMessage());
         }
     }
 
