@@ -138,9 +138,13 @@ public class VideoService {
                 Map<String, Object> productInfo = new java.util.HashMap<>();
                 productInfo.put("id", product.getId());
                 productInfo.put("name", product.getName());
+                productInfo.put("description", product.getDescription());
                 productInfo.put("price", product.getPrice());
+                productInfo.put("mrp", product.getMrp());
+                productInfo.put("cat", product.getCat());
                 productInfo.put("img_url", product.getImgUrl()); // snake_case for consistency
                 productInfo.put("imgUrl", product.getImgUrl()); // camelCase for backward compatibility
+                productInfo.put("status", product.getStatus() != null ? product.getStatus().name() : null);
                 enriched.put("product", productInfo);
             }, () -> {
                 System.out.println("Product NOT found with ID: " + video.getProductId());
