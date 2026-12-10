@@ -8,6 +8,7 @@ import com.gonaturefarms.exception.ApiException;
 import com.gonaturefarms.repository.*;
 import com.gonaturefarms.security.CurrentUser;
 import com.gonaturefarms.security.SecurityUtils;
+import jakarta.persistence.EntityManager;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -75,6 +76,9 @@ public class AdminDataDeletionController {
     private final WhatsAppReminderRepository whatsappReminderRepository;
     private final OrderRepository orderRepository;
     private final SiteSettingRepository siteSettingRepository;
+    private final TicketReplyRepository ticketReplyRepository;
+    private final AdminNotificationRepository adminNotificationRepository;
+    private final EntityManager entityManager;
     private final org.springframework.transaction.support.TransactionTemplate auditTx;
 
     public AdminDataDeletionController(SupportTicketRepository supportTicketRepository,
@@ -101,6 +105,9 @@ public class AdminDataDeletionController {
                                        WhatsAppReminderRepository whatsappReminderRepository,
                                        OrderRepository orderRepository,
                                        SiteSettingRepository siteSettingRepository,
+                                       TicketReplyRepository ticketReplyRepository,
+                                       AdminNotificationRepository adminNotificationRepository,
+                                       EntityManager entityManager,
                                        org.springframework.transaction.PlatformTransactionManager transactionManager) {
         this.supportTicketRepository = supportTicketRepository;
         this.testimonialRepository = testimonialRepository;
@@ -126,6 +133,9 @@ public class AdminDataDeletionController {
         this.whatsappReminderRepository = whatsappReminderRepository;
         this.orderRepository = orderRepository;
         this.siteSettingRepository = siteSettingRepository;
+        this.ticketReplyRepository = ticketReplyRepository;
+        this.adminNotificationRepository = adminNotificationRepository;
+        this.entityManager = entityManager;
         this.auditTx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
         this.auditTx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -201,10 +211,12 @@ public class AdminDataDeletionController {
             // Delete in dependency-safe order regardless of selection order:
             // leaf/dependent tables first, parents last. This prevents FK
             // violations when multiple categories are selected together.
+            // ("order_items"/"payments" are not selectable categories; they are
+            // handled inside the orders/products deletes below.)
             List<String> DELETE_ORDER = List.of(
                     "whatsapp_reminders", "complaints", "reviews", "wishlists",
-                    "addresses", "order_items", "orders", "payments",
-                    "customers", "products", "testimonials", "videos", "faqs",
+                    "addresses", "orders", "customers", "products",
+                    "testimonials", "videos", "faqs",
                     "footer_links", "slides", "scroll_blocks", "coupons",
                     "social_links", "dashboard_analytics");
             List<String> ordered = new ArrayList<>(categories);
@@ -220,6 +232,11 @@ public class AdminDataDeletionController {
                 log.info("Data deletion: category={} records={}", cat, before);
                 try {
                     deleteFor(cat);
+                    // Force a flush inside this try block: JPA queues deletes and
+                    // Postgres FK violations only surface on flush/commit. Without
+                    // this they escape as commit-time 500s instead of a clean
+                    // per-category 400 with the real constraint message.
+                    entityManager.flush();
                 } catch (Exception e) {
                     // Surface the real DB/constraint error with category context.
                     // Rethrow so the whole transaction rolls back atomically.
@@ -235,22 +252,30 @@ public class AdminDataDeletionController {
             // can never mark the deletion transaction rollback-only.
             final Map<String, Long> auditCounts = new LinkedHashMap<>(deleted);
             final List<String> auditCats = new ArrayList<>(categories);
-            auditTx.execute(status -> {
-                try {
-                    auditLogRepository.save(AdminAuditLog.builder()
-                            .adminId(admin.id())
-                            .adminName(admin.name())
-                            .action("DATA_DELETION")
-                            .details(objectMapper.writeValueAsString(Map.of(
-                                    "categories", auditCats, "deleted_counts", auditCounts,
-                                    "result", "SUCCESS")))
-                            .build());
-                } catch (Exception e) {
-                    org.slf4j.LoggerFactory.getLogger(AdminDataDeletionController.class)
-                            .error("Audit log write failed (deletion already committed): {}", e.getMessage());
-                }
-                return null;
-            });
+            try {
+                auditTx.execute(status -> {
+                    try {
+                        auditLogRepository.save(AdminAuditLog.builder()
+                                .adminId(admin.id())
+                                .adminName(admin.name())
+                                .action("DATA_DELETION")
+                                .details(objectMapper.writeValueAsString(Map.of(
+                                        "categories", auditCats, "deleted_counts", auditCounts,
+                                        "result", "SUCCESS")))
+                                .build());
+                    } catch (Exception e) {
+                        org.slf4j.LoggerFactory.getLogger(AdminDataDeletionController.class)
+                                .error("Audit log write failed (deletion already committed): {}", e.getMessage());
+                    }
+                    return null;
+                });
+            } catch (Exception e) {
+                // The REQUIRES_NEW commit happens outside the callback's try/catch;
+                // an audit failure must never turn a successful deletion into a 500
+                // or mark the deletion transaction rollback-only.
+                org.slf4j.LoggerFactory.getLogger(AdminDataDeletionController.class)
+                        .error("Audit transaction failed (deletion already committed): {}", e.getMessage());
+            }
 
             return ResponseEntity.ok(ApiResponse.ok("Selected data deleted successfully")
                     .with("deleted", deleted));
@@ -293,20 +318,49 @@ public class AdminDataDeletionController {
     private void deleteFor(String cat) {
         switch (cat) {
             // Dependents first
-            case "orders" -> { orderItemRepository.deleteAll(); orderRepository.deleteAll(); }
+            case "orders" -> {
+                // order_items.order_id FK -> orders.id; admin_notifications keep
+                // only a business orderId string, so clear order-linked ones too.
+                orderItemRepository.deleteAll();
+                adminNotificationRepository.deleteByOrderIdIsNotNull();
+                orderRepository.deleteAll();
+            }
             case "customers" -> {
-                // Remove non-admin users; addresses/wishlists/reviews referencing them
-                // are expected to be selected too, but delete dependents defensively.
+                // Sever nullable user references first: orders.user_id and
+                // support_tickets.user_id are real FK columns — deleting users
+                // while orders still point at them violates the FK. Orders keep
+                // their customer_name/phone snapshot, so SET NULL is correct.
+                jdbcTemplate.update("UPDATE orders SET user_id = NULL WHERE user_id IN (SELECT id FROM users WHERE role <> 'admin')");
+                jdbcTemplate.update("UPDATE support_tickets SET user_id = NULL WHERE user_id IN (SELECT id FROM users WHERE role <> 'admin')");
+                // Dependent customer-owned rows cannot outlive their accounts.
                 addressRepository.deleteAll();
                 wishlistRepository.deleteAll();
+                reviewRepository.deleteAll();
                 userRepository.findAll().stream()
                         .filter(u -> u.getRole() != User.UserRole.admin)
                         .forEach(userRepository::delete);
             }
             case "addresses" -> addressRepository.deleteAll();
-            case "complaints" -> supportTicketRepository.deleteAll();
+            case "complaints" -> {
+                // ticket_replies.ticket_id -> support_tickets.id is a real FK;
+                // replies must go first or the ticket delete violates it.
+                ticketReplyRepository.deleteAll();
+                supportTicketRepository.deleteAll();
+            }
             case "reviews" -> reviewRepository.deleteAll();
-            case "products" -> { productVariantRepository.deleteAll(); productRepository.deleteAll(); }
+            case "products" -> {
+                // product_variants.product_id is a real FK; reviews/wishlist rows
+                // reference products and cannot survive a full product wipe.
+                // videos/whatsapp_reminders keep a nullable product_id -> SET NULL.
+                // order_items.product_id stays: it is a denormalized snapshot
+                // alongside product_name and has no FK.
+                productVariantRepository.deleteAll();
+                reviewRepository.deleteAll();
+                wishlistRepository.deleteAll();
+                jdbcTemplate.update("UPDATE videos SET product_id = NULL");
+                jdbcTemplate.update("UPDATE whatsapp_reminders SET product_id = NULL");
+                productRepository.deleteAll();
+            }
             case "testimonials" -> testimonialRepository.deleteAll();
             case "videos" -> videoRepository.deleteAll();
             case "faqs" -> faqRepository.deleteAll();

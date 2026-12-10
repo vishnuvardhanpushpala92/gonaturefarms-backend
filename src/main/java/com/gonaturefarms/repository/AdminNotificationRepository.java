@@ -12,4 +12,5 @@ public interface AdminNotificationRepository extends JpaRepository<AdminNotifica
     List<AdminNotification> findByIsReadFalseOrderByCreatedAtDesc();
     long countByIsReadFalse();
     boolean existsByOrderIdAndType(String orderId, String type);
+    void deleteByOrderIdIsNotNull();
 }
