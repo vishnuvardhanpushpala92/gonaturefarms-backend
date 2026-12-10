@@ -85,7 +85,11 @@ public class HomepageService {
             List<?> zones = deliveryZoneRepository.findAll();
             List<?> footerLinks = footerLinkRepository.findTop8ByOrderBySortOrderAscIdAsc();
             List<?> testimonials = testimonialRepository.findTop4ByOrderByCreatedAtDesc();
-            List<?> videos = videoRepository.findTop3ByEnabledTrueOrderByPriority();
+            // Enrich videos with their linked product so the "Watch and Buy"
+            // carousel can render the attached product card (max 3 lookups).
+            List<?> videos = videoRepository.findTop3ByEnabledTrueOrderByPriority().stream()
+                    .map(this::enrichVideoWithProduct)
+                    .collect(java.util.stream.Collectors.toList());
             List<?> products = productRepository.findTop12ByOrderByCreatedAtDesc();
             Optional<HomepageLayout> layoutOpt = homepageLayoutRepository.findByIsPublishedTrueOrderByUpdatedAtDesc();
             HomepageLayout layout = layoutOpt.orElse(null);
@@ -112,6 +116,42 @@ public class HomepageService {
             e.printStackTrace();
             return ApiResponse.fail("Error loading homepage data: " + e.getMessage());
         }
+    }
+
+    /**
+     * Attach the linked product (id, name, price, mrp, image) to a video so the
+     * storefront can show the "Watch and Buy" product card. Videos without a
+     * productId or with a missing product simply omit the "product" key.
+     */
+    private Map<String, Object> enrichVideoWithProduct(com.gonaturefarms.entity.Video video) {
+        Map<String, Object> enriched = new LinkedHashMap<>();
+        enriched.put("id", video.getId());
+        enriched.put("title", video.getTitle());
+        enriched.put("file_path", video.getFilePath());
+        enriched.put("filePath", video.getFilePath());
+        enriched.put("poster_url", video.getPosterUrl());
+        enriched.put("posterUrl", video.getPosterUrl());
+        enriched.put("product_id", video.getProductId());
+        enriched.put("productId", video.getProductId());
+        enriched.put("enabled", video.getEnabled());
+        enriched.put("sort_order", video.getSortOrder());
+        enriched.put("sortOrder", video.getSortOrder());
+        enriched.put("orientation", video.getOrientation());
+        enriched.put("pending", video.getPending());
+
+        if (video.getProductId() != null) {
+            productRepository.findById(video.getProductId()).ifPresent(product -> {
+                Map<String, Object> p = new LinkedHashMap<>();
+                p.put("id", product.getId());
+                p.put("name", product.getName());
+                p.put("price", product.getPrice());
+                p.put("mrp", product.getMrp());
+                p.put("img_url", product.getImgUrl());
+                p.put("imgUrl", product.getImgUrl());
+                enriched.put("product", p);
+            });
+        }
+        return enriched;
     }
 
     /**
