@@ -37,6 +37,12 @@ public class SiteContentController {
         return siteContentService.getBySlugAdmin(slug);
     }
 
+    @GetMapping("/admin-list")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse listAll() {
+        return siteContentService.listAll();
+    }
+
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse create(@RequestBody SiteContentRequest request) {

@@ -35,6 +35,11 @@ public class SiteContentService {
     }
 
     @Transactional(readOnly = true)
+    public ApiResponse listAll() {
+        return ApiResponse.ok().with("content", siteContentRepository.findAll());
+    }
+
+    @Transactional(readOnly = true)
     public ApiResponse getBySlugAdmin(String slug) {
         Optional<SiteContent> content = siteContentRepository.findBySlug(slug);
         if (content.isEmpty()) {
@@ -100,7 +105,9 @@ public class SiteContentService {
             content.setOptionalLink(req.getOptionalLink());
         }
 
-        content.setPending(true);
+        // Edits go back to draft unless the caller explicitly publishes
+        // (pending=false) — e.g. the Pages admin "Publish" action.
+        content.setPending(req.getPending() != null ? req.getPending() : true);
         content.setUpdatedAt(java.time.LocalDateTime.now());
         content = siteContentRepository.save(content);
         return ApiResponse.ok("Site content updated successfully");

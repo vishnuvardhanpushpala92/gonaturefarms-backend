@@ -9,16 +9,21 @@ import com.gonaturefarms.dto.admin.FooterLinkRequest;
 import com.gonaturefarms.dto.common.ApiResponse;
 import com.gonaturefarms.entity.FooterLink;
 import com.gonaturefarms.entity.FooterLink.LinkCategory;
+import com.gonaturefarms.entity.SiteContent;
 import com.gonaturefarms.exception.ApiException;
 import com.gonaturefarms.repository.FooterLinkRepository;
+import com.gonaturefarms.repository.SiteContentRepository;
 
 @Service
 public class FooterLinkService {
 
     private final FooterLinkRepository footerLinkRepository;
+    private final SiteContentRepository siteContentRepository;
 
-    public FooterLinkService(FooterLinkRepository footerLinkRepository) {
+    public FooterLinkService(FooterLinkRepository footerLinkRepository,
+                             SiteContentRepository siteContentRepository) {
         this.footerLinkRepository = footerLinkRepository;
+        this.siteContentRepository = siteContentRepository;
     }
 
     @Transactional(readOnly = true)
@@ -60,6 +65,7 @@ public class FooterLinkService {
                 .pending(true)
                 .build();
         link = footerLinkRepository.save(link);
+        ensureDraftPageForInternalLink(link.getUrl(), link.getName());
         return ApiResponse.ok("Footer link added successfully").with("id", link.getId());
     }
 
@@ -96,6 +102,7 @@ public class FooterLinkService {
         link.setPending(true);
         link.setUpdatedAt(java.time.LocalDateTime.now());
         link = footerLinkRepository.save(link);
+        ensureDraftPageForInternalLink(link.getUrl(), link.getName());
         return ApiResponse.ok("Footer link updated successfully");
     }
 
@@ -116,6 +123,53 @@ public class FooterLinkService {
         link.setUpdatedAt(java.time.LocalDateTime.now());
         footerLinkRepository.save(link);
         return ApiResponse.ok("Footer link reordered successfully");
+    }
+
+    /** App routes that must never get an auto-drafted page. */
+    private static final java.util.Set<String> RESERVED_SLUGS = java.util.Set.of(
+            "admin", "login", "register", "forgot-password", "tracking",
+            "dashboard", "transaction", "page", "api", "assets", "icons",
+            "manifest.webmanifest", "sw.js", "favicon.ico");
+
+    /**
+     * When a footer link points to an internal page slug that has no
+     * site_content row yet, create a draft (pending) page so admins can fill
+     * in title/content and publish it — instead of leaving a dead link.
+     * Supports both /page/{slug} and bare /{slug} internal URLs.
+     */
+    private void ensureDraftPageForInternalLink(String url, String linkName) {
+        if (url == null || !url.startsWith("/") || url.startsWith("//")) return;
+
+        String path = url.split("[?#]")[0].substring(1); // strip leading '/'
+        String slug;
+        if (path.startsWith("page/")) {
+            slug = path.substring(5);
+        } else if (!path.contains("/") && !RESERVED_SLUGS.contains(path.toLowerCase())) {
+            slug = path;
+        } else {
+            return; // multi-segment app route or reserved path — not a page slug
+        }
+
+        slug = slug.trim().toLowerCase()
+                .replaceAll("[^a-z0-9\\s-]", "")
+                .replaceAll("[\\s_]+", "-")
+                .replaceAll("-+", "-")
+                .replaceAll("^-|-$", "");
+        if (slug.isEmpty() || siteContentRepository.existsBySlug(slug)) return;
+
+        String title = (linkName != null && !linkName.isBlank())
+                ? linkName
+                : slug.replace('-', ' ');
+        title = title.substring(0, Math.min(title.length(), 1)).toUpperCase()
+                + title.substring(1);
+
+        SiteContent draft = SiteContent.builder()
+                .slug(slug)
+                .title(title)
+                .description("")
+                .pending(true)
+                .build();
+        siteContentRepository.save(draft);
     }
 
     private LinkCategory parseCategory(String category) {

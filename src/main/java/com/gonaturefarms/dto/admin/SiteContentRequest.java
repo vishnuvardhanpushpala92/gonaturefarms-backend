@@ -31,6 +31,9 @@ public class SiteContentRequest {
     @JsonProperty("optional_link")
     private String optionalLink;
 
+    @JsonProperty("pending")
+    private Boolean pending;
+
     // Manual getters as failsafe for Lombok processing issues
     public String getSlug() { return slug; }
     public String getTitle() { return title; }
@@ -40,4 +43,5 @@ public class SiteContentRequest {
     public String getPersonRole() { return personRole; }
     public String getPersonImageUrl() { return personImageUrl; }
     public String getOptionalLink() { return optionalLink; }
+    public Boolean getPending() { return pending; }
 }
