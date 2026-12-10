@@ -134,6 +134,11 @@ public class SecurityConfig {
                     // ── Public product categories endpoint ─────────────────────
                     .requestMatchers(HttpMethod.GET, "/api/products/categories").permitAll()
 
+                    // Public dynamic pages: site content by slug and policy
+                    // documents. Admin variants (/admin, /admin-list) and all
+                    // write methods remain authenticated.
+                    .requestMatchers(HttpMethod.GET, "/api/site-content", "/api/policies", "/api/policies/*").permitAll()
+
                     // ✅ FIX: Add these to permit public access for Pincode validation and Featured Reviews
                     .requestMatchers(HttpMethod.GET, "/api/admin/zones", "/api/admin/zones/**").permitAll()
                     .requestMatchers(HttpMethod.GET, "/api/reviews", "/api/reviews/**").permitAll()
