@@ -2,6 +2,7 @@ package com.gonaturefarms.controller;
 
 import com.gonaturefarms.dto.common.ApiResponse;
 import com.gonaturefarms.dto.whatsapp.WhatsAppReminderRequest;
+import com.gonaturefarms.security.CurrentUser;
 import com.gonaturefarms.security.SecurityUtils;
 import com.gonaturefarms.service.WhatsAppReminderService;
 import jakarta.validation.Valid;
@@ -77,6 +78,7 @@ public class WhatsAppReminderController {
 
     @DeleteMapping("/reminders/{reminderId}")
     public ApiResponse deleteReminder(@PathVariable Long reminderId) {
-        return reminderService.deleteReminder(reminderId);
+        CurrentUser admin = SecurityUtils.requireCurrentUser();
+        return reminderService.deleteReminder(reminderId, admin.id(), admin.name());
     }
 }

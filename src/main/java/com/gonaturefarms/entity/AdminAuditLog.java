@@ -29,6 +29,9 @@ public class AdminAuditLog {
     @Column(columnDefinition = "TEXT")
     private String details;
 
+    // @Builder.Default is required: without it Lombok's builder ignores the
+    // field initializer and inserts NULL, violating created_at NOT NULL.
+    @Builder.Default
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 }

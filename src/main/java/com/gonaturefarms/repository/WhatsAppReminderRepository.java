@@ -10,6 +10,7 @@ import java.util.List;
 @Repository
 public interface WhatsAppReminderRepository extends JpaRepository<WhatsAppReminder, Long> {
     List<WhatsAppReminder> findByAdminIdOrderByCreatedAtDesc(Long adminId);
+    List<WhatsAppReminder> findAllByOrderByCreatedAtDesc();
     List<WhatsAppReminder> findByStatusOrderByCreatedAtDesc(WhatsAppReminder.ReminderStatus status);
     List<WhatsAppReminder> findByAdminIdAndCreatedAtAfter(Long adminId, LocalDateTime createdAt);
 }

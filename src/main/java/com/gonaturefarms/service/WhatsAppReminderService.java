@@ -4,9 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.gonaturefarms.config.WhatsAppConfig;
 import com.gonaturefarms.dto.common.ApiResponse;
 import com.gonaturefarms.dto.whatsapp.WhatsAppReminderRequest;
+import com.gonaturefarms.entity.AdminAuditLog;
 import com.gonaturefarms.entity.User;
 import com.gonaturefarms.entity.WhatsAppReminder;
 import com.gonaturefarms.entity.Product;
+import com.gonaturefarms.repository.AdminAuditLogRepository;
 import com.gonaturefarms.repository.UserRepository;
 import com.gonaturefarms.repository.WhatsAppReminderRepository;
 import com.gonaturefarms.repository.OrderRepository;
@@ -58,19 +60,24 @@ public class WhatsAppReminderService {
     private final ProductRepository productRepository;
     private final WhatsAppApiService whatsappApiService;
     private final WhatsAppConfig whatsappConfig;
+    private final AdminAuditLogRepository auditLogRepository;
 
-    public WhatsAppReminderService(WhatsAppReminderRepository reminderRepository, UserRepository userRepository, OrderRepository orderRepository, ProductRepository productRepository, WhatsAppApiService whatsappApiService, WhatsAppConfig whatsappConfig) {
+    public WhatsAppReminderService(WhatsAppReminderRepository reminderRepository, UserRepository userRepository, OrderRepository orderRepository, ProductRepository productRepository, WhatsAppApiService whatsappApiService, WhatsAppConfig whatsappConfig, AdminAuditLogRepository auditLogRepository) {
         this.reminderRepository = reminderRepository;
         this.userRepository = userRepository;
         this.orderRepository = orderRepository;
         this.productRepository = productRepository;
         this.whatsappApiService = whatsappApiService;
         this.whatsappConfig = whatsappConfig;
+        this.auditLogRepository = auditLogRepository;
     }
 
     @Transactional(readOnly = true)
     public ApiResponse getAllReminders(Long adminId) {
-        List<WhatsAppReminder> reminders = reminderRepository.findByAdminIdOrderByCreatedAtDesc(adminId);
+        // History is shared across admin accounts: reminders are business-wide
+        // records, and filtering by admin_id makes history appear "deleted"
+        // whenever a different admin ID is used.
+        List<WhatsAppReminder> reminders = reminderRepository.findAllByOrderByCreatedAtDesc();
         return ApiResponse.ok().with("reminders", reminders);
     }
 
@@ -286,10 +293,21 @@ public class WhatsAppReminderService {
     }
 
     @Transactional
-    public ApiResponse deleteReminder(Long reminderId) {
-        reminderRepository.findById(reminderId)
+    public ApiResponse deleteReminder(Long reminderId, Long adminId, String adminName) {
+        WhatsAppReminder reminder = reminderRepository.findById(reminderId)
                 .orElseThrow(() -> new com.gonaturefarms.exception.ResourceNotFoundException("Reminder not found"));
         reminderRepository.deleteById(reminderId);
+        try {
+            auditLogRepository.save(AdminAuditLog.builder()
+                    .adminId(adminId)
+                    .adminName(adminName)
+                    .action("WHATSAPP_REMINDER_DELETE")
+                    .details("Reminder #" + reminder.getId() + " type=" + reminder.getReminderType()
+                            + " product_id=" + reminder.getProductId())
+                    .build());
+        } catch (Exception e) {
+            logger.warning("Failed to write audit log for reminder deletion: " + e.getMessage());
+        }
         return ApiResponse.ok("Reminder deleted successfully");
     }
 
